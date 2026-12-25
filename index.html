@@ -1729,7 +1729,7 @@ body.scr-fab{padding-bottom:88px}          /* เว้นที่ให้ป�
 </div>
 
 <script>
-window.BUILD = "d0b12e1863ca";
+window.BUILD = "c9ff862bd955"; window.BUILD_AT = "2026-12-25T09:51";
 window.FB_CONFIG = {"apiKey": "AIzaSyBpbh-uY0oMQb6JUSFVOgTeV_65HsOKL_g", "authDomain": "fir-test-f1.firebaseapp.com", "projectId": "fir-test-f1", "storageBucket": "fir-test-f1.firebasestorage.app", "messagingSenderId": "924906368798", "appId": "1:924906368798:web:4454ef5be73210f9f9e30f", "googleClientId": "924906368798-qnv5bvjbs9eqfcc4gmc5n78og0h75cgf.apps.googleusercontent.com", "appCheckKey": "6LcKIk0uAAAAAMrl5Ix3M0LQpvJlup_j6AF24U_p", "aiModels": ["gemini-3.5-flash-lite", "gemini-3.5-flash"]};
 // ซิงก์ความคืบหน้าผ่าน Firebase · ใช้เฉพาะเว็บที่ฝากนอก Claude (build ลง web/index.html)
 // แต่ละคนล็อกอินด้วย Google แล้วเก็บที่ users/<uid>/kv/<key> · firestore.rules บังคับให้อ่าน/เขียนได้แค่ของตัวเอง
@@ -1969,6 +1969,9 @@ window.FBSYNC = (() => {
     busy = false;
   }
   addEventListener("load", () => {
+    // เลขรุ่นท้ายหน้า ไว้ดูว่าเครื่องนี้ได้ตัวล่าสุดหรือยัง
+    const f = document.querySelector("footer");
+    if (f && window.BUILD_AT) { const p = document.createElement("p"); p.id = "buildAt"; p.style.margin = "12px 0 0"; p.textContent = "รุ่น " + new Date(window.BUILD_AT + "+07:00").toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Bangkok" }) + " น."; f.append(p); }
     if (sessionStorage.getItem(DONE)) { sessionStorage.removeItem(DONE); if (typeof toastMsg === "function") toastMsg("อัปเดตเป็นตัวล่าสุดแล้ว"); }
     check();
   });
@@ -14897,8 +14900,9 @@ function hlAt(v) {
   const strict = ts.map(wordRx), loose = ts.map(t => rxEsc(t.replace(/[ey]$/, "")) + "\\w*"), gap = "\\s(?:[\\w'’]+\\s){1,3}?";
   // เทียบแบบตรงก่อน → แบบมีคำคั่น (turn it off) → แบบขึ้นต้นเหมือนกัน (orient → orientation)
   for (const r of [strict.join("[\\s,-]+"), ts.length > 1 && strict.join(`(?:[\\s,-]+|${gap})`), loose.join("[\\s,-]+")]) {
-    const m = r && v.ex.match(new RegExp("(?<![\\w])(?:" + r + ")", "i"));
-    if (m) return m;
+    // ไม่ใช้ lookbehind เพราะ iPhone ที่ iOS ต่ำกว่า 16.4 ไม่รองรับ
+    const m = r && v.ex.match(new RegExp("(^|\\W)(" + r + ")", "i"));
+    if (m) return { 0: m[2], index: m.index + m[1].length };
   }
   return null;
 }
