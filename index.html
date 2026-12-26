@@ -1768,7 +1768,7 @@ body.scr-fab{padding-bottom:88px}          /* เว้นที่ให้ป�
 </div>
 
 <script>
-window.BUILD = "383233a73750"; window.BUILD_AT = "2026-12-26T14:24";
+window.BUILD = "7c8bd2696bd1"; window.BUILD_AT = "2026-12-27T06:21";
 window.FB_CONFIG = {"apiKey": "AIzaSyBpbh-uY0oMQb6JUSFVOgTeV_65HsOKL_g", "authDomain": "fir-test-f1.firebaseapp.com", "projectId": "fir-test-f1", "storageBucket": "fir-test-f1.firebasestorage.app", "messagingSenderId": "924906368798", "appId": "1:924906368798:web:4454ef5be73210f9f9e30f", "googleClientId": "924906368798-qnv5bvjbs9eqfcc4gmc5n78og0h75cgf.apps.googleusercontent.com", "appCheckKey": "6LcKIk0uAAAAAMrl5Ix3M0LQpvJlup_j6AF24U_p", "aiModels": ["gemini-3.5-flash-lite", "gemini-3.5-flash"]};
 // ซิงก์ความคืบหน้าผ่าน Firebase · ใช้เฉพาะเว็บที่ฝากนอก Claude (build ลง web/index.html)
 // แต่ละคนล็อกอินด้วย Google แล้วเก็บที่ users/<uid>/kv/<key> · firestore.rules บังคับให้อ่าน/เขียนได้แค่ของตัวเอง
@@ -14365,6 +14365,8 @@ function mark(ix, ok, k) {
 }
 const saveStats = () => { put(K.seen, seen); put(K.miss, miss); put(K.qs, qsr); put(K.pick, pick); };
 const missList = () => ITEMS.map((_, ix) => ix).filter(ix => miss[ID[ix]] || (qsr[ID[ix]] && qsr[ID[ix]].d <= srsDay(Date.now())));
+// ทวนรายวัน: ข้อที่ไม่ได้เจอนานที่สุดมาก่อน ไม่งั้นเมื่อค้างเกิน 10 ข้อจะได้แต่ข้อต้น ๆ ของคลังทุกวัน
+const missNext = n => missList().map(ix => [qsr[ID[ix]]?.lr || 0, ix]).sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
 const LETTERS = it => it.s === "teach" ? "กขคงจ" : "ABCDE";
 
 // ===== สุ่มข้อ: ข้อที่ใช้บทอ่านเดียวกันต้องมาเป็นชุด =====
@@ -15506,31 +15508,46 @@ const setMin = (s, size) => Math.max(3, Math.round(secPerQ(s) * size / 60));
 function vocMin(dueN) { const t = today(), r = tlSum("voc", t - 14, t - 1); return r.days >= 3 ? Math.max(3, Math.round(r.sec / r.days / 60)) : VOC_MIN(dueN); }
 const fmtMin = sec => sec < 60 ? `${Math.round(sec)} วิ` : `${Math.round(sec / 60)} นาที`;
 const SET_MIN = SET_MIN_DEF, VOC_MIN = d => Math.min(20, 8 + Math.ceil(d / 5));
-// ชุดถัดไปของวิชา: หัวข้อที่ผ่านไปน้อยที่สุด (เทียบสัดส่วน) · ผ่านหมดแล้ววนทำชุดที่คะแนนต่ำสุด
+// ชุดถัดไปของวิชา: หัวข้อที่ทำไปน้อยที่สุด (เทียบสัดส่วน) · ทำชุดไหนแล้วไม่ส่งชุดเดิมซ้ำ ไม่ว่าได้กี่คะแนน
+// เพราะข้อที่ผิดเข้ากองทวน (FSRS) อยู่แล้ว · ทำครบทุกชุดจึงวนรอบทวน เริ่มจากชุดที่ไม่ได้ทำนานที่สุด
 // คิดวิเคราะห์: เลือกกลุ่ม (ปริมาณ/ภาษา/นามธรรม) ที่ทำน้อยกว่าสัดส่วนข้อสอบก่อน แล้วค่อยเลือกหัวข้อในกลุ่ม
 const GMIX = BP.A.subj[0].mix;
 function nextSet(s, sim, skip) {
   if (s === "think") {
     const done = {}; UNITS.think.forEach(u => u.sets.forEach((l, n) => { const k = setKey(s, u.t, n); if (setPassed(k, l.length, sim) || plan.best[k] !== undefined) done[u.g] = (done[u.g] || 0) + 1; }));
     for (const g of Object.keys(GMIX).sort((a, b) => (done[a] || 0) / GMIX[a] - (done[b] || 0) / GMIX[b] || GMIX[b] - GMIX[a])) {
-      const r = pickIn(s, UNITS.think.filter(u => u.g === g), sim, skip); if (r) return r;
+      const r = pickIn(s, UNITS.think.filter(u => u.g === g), sim, skip); if (r && !r.again) return r; // กลุ่มที่ทำครบแล้วให้กลุ่มอื่นที่ยังมีข้อใหม่ก่อน
     }
   }
   return pickIn(s, UNITS[s], sim, skip);
 }
+const setTried = (k, l, sim) => (sim && sim.has(k)) || plan.best[k] !== undefined || l.every(ix => seen[ID[ix]]);
 function pickIn(s, units, sim, skip) {
   let best = null;
   units.forEach(u => {
-    const pass = u.sets.filter((l, n) => setPassed(setKey(s, u.t, n), l.length, sim)).length;
-    const n = u.sets.findIndex((l, n) => !setPassed(setKey(s, u.t, n), l.length, sim) && !skip.has(setKey(s, u.t, n)));
+    const tried = u.sets.map((l, n) => setTried(setKey(s, u.t, n), l, sim));
+    const n = tried.findIndex((x, n) => !x && !skip.has(setKey(s, u.t, n)));
     if (n < 0) return;
-    const r = pass / u.sets.length;
+    const r = tried.filter(Boolean).length / u.sets.length;
     if (!best || r < best.r) best = { s, t: u.t, n, r, size: u.sets[n].length };
   });
   if (best) return best;
   let low = null;
-  units.forEach(u => u.sets.forEach((l, n) => { const k = setKey(s, u.t, n), v = plan.best[k] || 0; if (!skip.has(k) && (!low || v < low.v)) low = { s, t: u.t, n, v, size: l.length, again: 1 }; }));
+  units.forEach(u => u.sets.forEach((l, n) => { const k = setKey(s, u.t, n), v = plan.best[k] || 0, at = plan.last?.[k] || 0; if (!skip.has(k) && (!low || at < low.at || (at === low.at && v < low.v))) low = { s, t: u.t, n, v, at, size: l.length, again: 1 }; }));
   return low;
+}
+// ข้อของชุด: เอาเฉพาะข้อที่ยังไม่เคยทำ (จากชุดจำลองหรือฝึกรายหัวข้อก็นับ) ขาดเท่าไรเติมจากชุดถัดไปในหัวข้อเดียวกัน
+function freshIds(st, taken) {
+  const u = unitOf(st.s, st.t), base = u.sets[st.n];
+  let l = base;
+  if (!st.again) {
+    const f = ix => !seen[ID[ix]] && !taken.has(ix);
+    l = base.filter(f);
+    for (let n = st.n + 1; n < u.sets.length && l.length < base.length; n++) l.push(...u.sets[n].filter(f).slice(0, base.length - l.length));
+    if (!l.length) l = base;
+  }
+  l.forEach(ix => taken.add(ix));
+  return l.map(ix => ID[ix]);
 }
 // สร้างงานของหนึ่งวัน · cnt/sim ถูกแก้ตาม (ใช้จำลองทั้งสัปดาห์ได้)
 function makeDay(pi, mins, cnt, sim, missN, dueN) {
@@ -15542,7 +15559,7 @@ function makeDay(pi, mins, cnt, sim, missN, dueN) {
   // จำนวนชุดคิดจากเวลาจริงต่อชุดเฉลี่ยของทุกวิชาในแผน
   const avgSet = Object.keys(w).reduce((a, s) => a + setMin(s, 10) * w[s], 0) / W;
   let k = Math.max(1, Math.round(left / avgSet));
-  const used = new Set(), skip = new Set();
+  const used = new Set(), skip = new Set(), taken = new Set();
   // เสริมจุดอ่อน: หัวข้อที่ทำแล้ว 5 ข้อขึ้นไปแต่ถูกไม่ถึง 60% ได้ชุดเพิ่มวันละ 1 ชุด (ไม่เกินครึ่งของเวลาที่เหลือ สูงสุด 2 หัวข้อ คนละวิชา)
   // ไม่นับเข้าสัดส่วนวิชา เพื่อให้วิชาอื่นยังได้รอบตามแผนเหมือนเดิม
   const xs = new Set();
@@ -15550,9 +15567,10 @@ function makeDay(pi, mins, cnt, sim, missN, dueN) {
     if (xs.size >= Math.min(2, Math.floor(k / 2))) break;
     const [s, t] = key.split("|"), u = unitOf(s, t);
     if (!u || xs.has(s) || !w[s]) continue;
-    const st = pickIn(s, [u], sim, skip); if (!st) continue;
+    const st = pickIn(s, [u], sim, skip); if (!st || st.again) continue; // หัวข้อที่ทำครบแล้ว ให้กองทวนดูแล ไม่ส่งชุดเดิมทุกวัน
     const sk = setKey(s, st.t, st.n); skip.add(sk); sim.add(sk); xs.add(s);
-    out.push({ k: "set", s, t: st.t, n: st.n, size: st.size, again: st.again || 0, key: sk, min: setMin(s, st.size), xtra: weakTopics(1e9, 101).find(([q]) => q === key)[1].pct });
+    const ids = freshIds(st, taken);
+    out.push({ k: "set", s, t: st.t, n: st.n, ids, size: ids.length, again: 0, key: sk, min: setMin(s, ids.length), xtra: weakTopics(1e9, 101).find(([q]) => q === key)[1].pct });
   }
   k -= xs.size;
   for (let j = 0; j < k; j++) {
@@ -15562,19 +15580,21 @@ function makeDay(pi, mins, cnt, sim, missN, dueN) {
     const s = cand[0], st = cand.length && nextSet(s, sim, skip); if (!st) continue;
     used.add(s); cnt[s] = (cnt[s] || 0) + 1;
     const key = setKey(s, st.t, st.n); skip.add(key); sim.add(key);
-    out.push({ k: "set", s, t: st.t, n: st.n, size: st.size, again: st.again || 0, key, min: setMin(s, st.size) });
+    const ids = freshIds(st, taken);
+    out.push({ k: "set", s, t: st.t, n: st.n, ids, size: ids.length, again: st.again || 0, key, min: setMin(s, ids.length) });
   }
   return out;
 }
+const DAY_V = 2; // รุ่นของตัวจัดตาราง · เพิ่มเลขเมื่อแก้วิธีเลือกชุด ตารางวันนี้ที่ยังไม่ทำจะจัดใหม่ทันที
 function todayPlan() {
   const d = today();
-  if (!plan.day || plan.day.d !== d || plan.day.mins !== plan.mins) {
+  if (!plan.day || plan.day.d !== d || plan.day.mins !== plan.mins || plan.day.v !== DAY_V) {
     const old = plan.day && plan.day.d === d ? plan.day.blocks : [];
     const blocks = makeDay(phaseIx(daysLeft()), plan.mins, { ...plan.cnt }, new Set(), missList().length, dueList().length);
     blocks.forEach(b => { const o = old.find(x => x.k === b.k && x.key === b.key); if (o && o.done) b.done = 1; });
     // งานที่ทำเสร็จแล้วของวันนี้ต้องไม่หายเมื่อเปลี่ยนเวลา
     old.filter(o => o.done && o.k === "set" && !blocks.some(b => b.key === o.key)).forEach(o => blocks.push(o));
-    plan.day = { d, mins: plan.mins, blocks }; savePlan();
+    plan.day = { d, mins: plan.mins, v: DAY_V, blocks }; savePlan();
   }
   return plan.day;
 }
@@ -15597,21 +15617,21 @@ function blockText(b) {
 function startBlock(i) {
   const b = todayPlan().blocks[i];
   if (b.k === "voc") return swap(vocabHome);
-  if (b.k === "miss") return swap(() => { startPrac(missList().slice(0, b.n), "ทวนข้อที่ผิด", 0); prac.home = 1; prac.plan = i; showP(); });
-  const u = unitOf(b.s, b.t), list = u ? u.sets[b.n] : null;
+  if (b.k === "miss") return swap(() => { startPrac(missNext(b.n), "ทวนข้อที่ผิด", 0); prac.home = 1; prac.plan = i; showP(); });
+  const u = unitOf(b.s, b.t), mine = (b.ids || []).map(id => ID.indexOf(id)).filter(ix => ix >= 0), list = mine.length ? mine : u ? u.sets[b.n] : null;
   if (!list) return;
   swap(() => { startPrac(list, `${SUBJ_SHORT[b.s]} · ${b.t} · ชุดที่ ${b.n + 1}`, 0); prac.home = 1; prac.plan = i; showP(); });
 }
 function planRecord(p, ok) {
   const day = todayPlan(), b = day.blocks[p.plan]; if (!b) return;
-  if (b.k === "set") { plan.best[b.key] = Math.max(plan.best[b.key] || 0, ok); if (!b.done && b.xtra === undefined) plan.cnt[b.s] = (plan.cnt[b.s] || 0) + 1; }
+  if (b.k === "set") { plan.best[b.key] = Math.max(plan.best[b.key] || 0, ok); (plan.last ||= {})[b.key] = today(); if (!b.done && b.xtra === undefined) plan.cnt[b.s] = (plan.cnt[b.s] || 0) + 1; }
   b.sec = (b.sec || 0) + Math.round((p.sec || 0) - (p.secRec || 0)); p.secRec = p.sec || 0;
   b.done = 1; savePlan();
 }
 function planSumNote(p, ok, t) {
   const b = todayPlan().blocks[p.plan]; if (!b || b.k !== "set") return "";
   const need = Math.ceil(t * .8);
-  return `<p class="note">${ok >= need ? `ผ่านชุดนี้แล้ว ✓ ครั้งหน้าที่หัวข้อนี้วนมา จะได้ชุดถัดไป` : `ต้องถูก ${need} ข้อขึ้นไปถึงจะผ่าน ชุดนี้จะวนกลับมาในตารางวันหลัง ส่วนข้อที่ผิดเข้ากองทวนแล้ว`}</p>`;
+  return `<p class="note">${ok >= need ? `ผ่านชุดนี้แล้ว ✓ ครั้งหน้าที่หัวข้อนี้วนมา จะได้ข้อใหม่` : `ยังไม่ถึงเกณฑ์ ${need} ข้อ · ข้อที่ผิดเข้ากองทวนแล้ว ครั้งหน้าหัวข้อนี้จะได้ข้อใหม่`}</p>`;
 }
 const DOW = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 function weekPreview() {
