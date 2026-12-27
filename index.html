@@ -1768,7 +1768,7 @@ body.scr-fab{padding-bottom:88px}          /* เว้นที่ให้ป�
 </div>
 
 <script>
-window.BUILD = "7c8bd2696bd1"; window.BUILD_AT = "2026-12-27T06:21";
+window.BUILD = "59d8117ed324"; window.BUILD_AT = "2026-12-27T12:39";
 window.FB_CONFIG = {"apiKey": "AIzaSyBpbh-uY0oMQb6JUSFVOgTeV_65HsOKL_g", "authDomain": "fir-test-f1.firebaseapp.com", "projectId": "fir-test-f1", "storageBucket": "fir-test-f1.firebasestorage.app", "messagingSenderId": "924906368798", "appId": "1:924906368798:web:4454ef5be73210f9f9e30f", "googleClientId": "924906368798-qnv5bvjbs9eqfcc4gmc5n78og0h75cgf.apps.googleusercontent.com", "appCheckKey": "6LcKIk0uAAAAAMrl5Ix3M0LQpvJlup_j6AF24U_p", "aiModels": ["gemini-3.5-flash-lite", "gemini-3.5-flash"]};
 // ซิงก์ความคืบหน้าผ่าน Firebase · ใช้เฉพาะเว็บที่ฝากนอก Claude (build ลง web/index.html)
 // แต่ละคนล็อกอินด้วย Google แล้วเก็บที่ users/<uid>/kv/<key> · firestore.rules บังคับให้อ่าน/เขียนได้แค่ของตัวเอง
@@ -14361,10 +14361,37 @@ let seen = load(K.seen, {}), miss = load(K.miss, {}), qsr = load(K.qs, {}), pick
 function mark(ix, ok, k) {
   const id = ID[ix], v = seen[id] || (seen[id] = [0, 0, 0]); v[1]++; if (ok) v[0]++; v[2] = ok ? 1 : 0; if (ok) delete miss[id]; else miss[id] = 1;
   if (!ok && Number.isInteger(k) && k >= 0) pick[id] = k;
-  if (!ok || qsr[id]) qsr[id] = fsrsRate(qsr[id] || {}, ok);
+  const day = srsDay(Date.now()), due = chkDue(ix, 1);
+  if (due === null) { if (!ok || qsr[id]) qsr[id] = fsrsRate(qsr[id] || {}, ok); return; }
+  // ข้อที่ยังไม่เคยผิด: ถูกครั้งแรก = นัดเช็กซ้ำอีก CHK_GAP วัน · เช็กแล้วถูก FSRS ยืดรอบให้ · ผิดเมื่อไรย้ายเข้ากองข้อผิด
+  if (ok && v[1] === 1) { qsr[id] = { c: 1, d: day + CHK_GAP }; return; }
+  const r = qsr[id] || {}, last = r.lr ? srsDay(r.lr) : due - CHK_GAP;
+  if (ok && last >= day) return; // ตอบถูกซ้ำในวันเดียวกัน ไม่นับเป็นการจำได้ข้ามวัน
+  const c = r.s != null ? r : { s: CHK_GAP, df: 5, st: 2, rp: 1, lp: 0, lr: Math.min(Date.now(), Date.now() - (day - last) * 864e5) };
+  qsr[id] = fsrsRate({ ...c }, ok);
+  if (ok) qsr[id].c = 1; else delete qsr[id].c;
 }
+// ---------- เช็กข้อที่เคยถูก (การ์ดที่มี c:1) ----------
+// ข้อที่ทำถูกไว้ก่อนมีระบบนี้ไม่มีวันที่บันทึก จึงกระจายวันนัดด้วย ID ให้ทุกเครื่องได้วันเดียวกัน และไม่เขียนลงที่เก็บ
+// (ถ้าเขียนตอนเปิดหน้า ซิงก์แบบใหม่กว่าชนะจะเอาข้อมูลเครื่องเก่าไปทับเครื่องใหม่)
+const CHK_GAP = 21, CHK_FROM = Date.UTC(2026, 11, 28) / 864e5;
+// คืนวันนัด · null = ไม่ใช่ข้อกลุ่มนี้ (เคยผิด หรือยังไม่เคยทำ) · marking = เรียกจาก mark() ซึ่งบวกจำนวนครั้งไปแล้ว
+function chkDue(ix, marking) {
+  const id = ID[ix], r = qsr[id], v = seen[id];
+  if (r) return r.c ? r.d : null;
+  if (!v || miss[id]) return null;
+  if (marking) { if (v[1] === 1) return v[2] ? 0 : null; }
+  else if (!v[2]) return null;
+  return CHK_FROM + parseInt(id, 36) % CHK_GAP;
+}
+// ถึงรอบพร้อมกันได้หลายร้อยข้อแต่เช็กได้วันละไม่กี่ข้อ จึงเอาหัวข้อที่ยังถูกไม่ถึง 80% ก่อน แล้วค่อยเรียงตามวันนัด
+const chkList = () => {
+  const d = srsDay(Date.now()), l = ITEMS.map((_, ix) => [chkDue(ix), ix]).filter(x => x[0] !== null && x[0] <= d); if (!l.length) return [];
+  const wk = new Set(weakTopics(1e9, 80).map(x => x[0])), late = x => wk.has(ITEMS[x[1]].s + "|" + ITEMS[x[1]].t) ? 0 : 1;
+  return l.map(x => [late(x), ...x]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+};
 const saveStats = () => { put(K.seen, seen); put(K.miss, miss); put(K.qs, qsr); put(K.pick, pick); };
-const missList = () => ITEMS.map((_, ix) => ix).filter(ix => miss[ID[ix]] || (qsr[ID[ix]] && qsr[ID[ix]].d <= srsDay(Date.now())));
+const missList = () => ITEMS.map((_, ix) => ix).filter(ix => miss[ID[ix]] || (qsr[ID[ix]] && !qsr[ID[ix]].c && qsr[ID[ix]].d <= srsDay(Date.now())));
 // ทวนรายวัน: ข้อที่ไม่ได้เจอนานที่สุดมาก่อน ไม่งั้นเมื่อค้างเกิน 10 ข้อจะได้แต่ข้อต้น ๆ ของคลังทุกวัน
 const missNext = n => missList().map(ix => [qsr[ID[ix]]?.lr || 0, ix]).sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
 const LETTERS = it => it.s === "teach" ? "กขคงจ" : "ABCDE";
@@ -15550,12 +15577,14 @@ function freshIds(st, taken) {
   return l.map(ix => ID[ix]);
 }
 // สร้างงานของหนึ่งวัน · cnt/sim ถูกแก้ตาม (ใช้จำลองทั้งสัปดาห์ได้)
-function makeDay(pi, mins, cnt, sim, missN, dueN) {
+function makeDay(pi, mins, cnt, sim, missN, dueN, chkN = 0) {
   const w = PW[pi < 0 ? 3 : pi], W = Object.values(w).reduce((a, b) => a + b, 0), out = [];
   const vm = vocMin(dueN);
   out.push({ k: "voc", min: vm });
   let left = mins - vm;
   if (missN) { const n = Math.min(10, missN), m = Math.max(2, Math.round(secPerQ(null) * n / 60)); out.push({ k: "miss", n, min: m }); left -= m; }
+  // เช็กข้อที่เคยถูก: วันละ 2–10 ข้อ ราว 12% ของเวลาต่อวัน ที่เกินรอวันถัดไป ไม่ให้กินเวลาข้อใหม่
+  if (chkN) { const n = Math.min(Math.max(2, Math.min(10, Math.round(mins * .12 * 60 / secPerQ(null)))), chkN), m = Math.max(2, Math.round(secPerQ(null) * n / 60)); out.push({ k: "chk", n, min: m }); left -= m; }
   // จำนวนชุดคิดจากเวลาจริงต่อชุดเฉลี่ยของทุกวิชาในแผน
   const avgSet = Object.keys(w).reduce((a, s) => a + setMin(s, 10) * w[s], 0) / W;
   let k = Math.max(1, Math.round(left / avgSet));
@@ -15590,7 +15619,7 @@ function todayPlan() {
   const d = today();
   if (!plan.day || plan.day.d !== d || plan.day.mins !== plan.mins || plan.day.v !== DAY_V) {
     const old = plan.day && plan.day.d === d ? plan.day.blocks : [];
-    const blocks = makeDay(phaseIx(daysLeft()), plan.mins, { ...plan.cnt }, new Set(), missList().length, dueList().length);
+    const blocks = makeDay(phaseIx(daysLeft()), plan.mins, { ...plan.cnt }, new Set(), missList().length, dueList().length, chkList().length);
     blocks.forEach(b => { const o = old.find(x => x.k === b.k && x.key === b.key); if (o && o.done) b.done = 1; });
     // งานที่ทำเสร็จแล้วของวันนี้ต้องไม่หายเมื่อเปลี่ยนเวลา
     old.filter(o => o.done && o.k === "set" && !blocks.some(b => b.key === o.key)).forEach(o => blocks.push(o));
@@ -15599,7 +15628,7 @@ function todayPlan() {
   return plan.day;
 }
 const blockDone = b => b.k === "voc" ? newToday() >= goal.daily && !dueList().length
-  : b.k === "miss" ? b.done || !missList().length : !!b.done;
+  : b.k === "miss" ? b.done || !missList().length : b.k === "chk" ? b.done || !chkList().length : !!b.done;
 const SUBJ_SHORT = { think: "คิดวิเคราะห์", eng: "อังกฤษ ภาค ก", gov: "ข้าราชการที่ดี", major: "วิชาเอก", teach: "วิชาการสอน", law: "กฎหมายการศึกษา" };
 // ทำแล้วแสดงเวลาที่ใช้จริง · ยังไม่ทำแสดงเวลาที่คาดจากสถิติของเราเอง
 function blockTime(b, ok) {
@@ -15611,13 +15640,16 @@ function blockTime(b, ok) {
 function blockText(b) {
   if (b.k === "voc") { const due = dueList().length, nt = newToday(); return [`คำศัพท์`, `${due ? `ทวน ${due} คำ · ` : ""}คำใหม่ ${Math.min(nt, goal.daily)}/${goal.daily}`]; }
   if (b.k === "miss") return ["ทวนข้อที่เคยผิด", `${b.n} ข้อ จากที่ค้าง ${missList().length || b.n}`];
+  if (b.k === "chk") return ["เช็กข้อที่เคยถูก", `${b.n} ข้อ`];
   const sc = plan.best[b.key];
   return [`${b.xtra !== undefined ? "เสริมจุดอ่อน · " : ""}${SUBJ_SHORT[b.s]} · ${b.t}`, `${b.xtra !== undefined ? `เคยถูก ${b.xtra}% · ` : ""}ชุดที่ ${b.n + 1} · ${b.size} ข้อ${b.again ? " · รอบทวน" : ""}${sc !== undefined ? ` · ดีที่สุด ${sc}/${b.size}` : ""}`];
 }
 function startBlock(i) {
   const b = todayPlan().blocks[i];
   if (b.k === "voc") return swap(vocabHome);
-  if (b.k === "miss") return swap(() => { startPrac(missNext(b.n), "ทวนข้อที่ผิด", 0); prac.home = 1; prac.plan = i; showP(); });
+  const back = b.k === "miss" ? missNext(b.n) : b.k === "chk" ? chkList().slice(0, b.n) : null;
+  if (back && !back.length) return swap(pracHome);
+  if (back) return swap(() => { startPrac(back, b.k === "miss" ? "ทวนข้อที่ผิด" : "เช็กข้อที่เคยถูก", 0); prac.home = 1; prac.plan = i; showP(); });
   const u = unitOf(b.s, b.t), mine = (b.ids || []).map(id => ID.indexOf(id)).filter(ix => ix >= 0), list = mine.length ? mine : u ? u.sets[b.n] : null;
   if (!list) return;
   swap(() => { startPrac(list, `${SUBJ_SHORT[b.s]} · ${b.t} · ชุดที่ ${b.n + 1}`, 0); prac.home = 1; prac.plan = i; showP(); });
@@ -15629,7 +15661,9 @@ function planRecord(p, ok) {
   b.done = 1; savePlan();
 }
 function planSumNote(p, ok, t) {
-  const b = todayPlan().blocks[p.plan]; if (!b || b.k !== "set") return "";
+  const b = todayPlan().blocks[p.plan];
+  if (b && b.k === "chk") return `<p class="note">${ok === t ? "ยังจำได้ครบ ✓ ข้อชุดนี้จะเว้นนานขึ้นกว่าเดิม" : `ลืมไป ${t - ok} ข้อ · ย้ายเข้ากองทวนแล้ว จะกลับมาถี่ขึ้น ส่วนข้อที่ยังจำได้จะเว้นนานขึ้น`}</p>`;
+  if (!b || b.k !== "set") return "";
   const need = Math.ceil(t * .8);
   return `<p class="note">${ok >= need ? `ผ่านชุดนี้แล้ว ✓ ครั้งหน้าที่หัวข้อนี้วนมา จะได้ข้อใหม่` : `ยังไม่ถึงเกณฑ์ ${need} ข้อ · ข้อที่ผิดเข้ากองทวนแล้ว ครั้งหน้าหัวข้อนี้จะได้ข้อใหม่`}</p>`;
 }
@@ -15697,7 +15731,7 @@ function todayCard() {
       return `<li class="${ok ? "ok" : now ? "now" : ""}${b.xtra !== undefined ? " xtra" : ""}"><span class="tick" aria-hidden="true">${ok ? ic("check") : i + 1}</span><span class="tdt"><b>${esc(h)}</b><small>${esc(s)} · ${blockTime(b, ok)}</small></span>${now ? `<button class="pillbtn cta" type="button" data-blk="${i}">เริ่ม</button>` : `<button class="tdgo" type="button" data-blk="${i}" aria-label="${lab} ${esc(h)}">${ic("chev")}</button>`}</li>`; }).join("")}</ol>
     ${mockDone ? "" : `<div class="tdmock"><span class="tm-ic" aria-hidden="true">${ic("exam")}</span><span class="tm-tx"><b>สอบชุดเต็มประจำเดือน</b><small>ทำครบทุกวิชา จับเวลาเหมือนวันสอบจริง</small></span><a class="tm-go" href="#exams">ไปสอบ${ic("arrow")}</a></div>`}
     <footer class="tdf"><label class="tdmin" for="tdMin">เวลาต่อวัน</label><select id="tdMin">${[30, 45, 60, 90, 120, 180].map(m => `<option value="${m}" ${m === plan.mins ? "selected" : ""}>${m < 60 ? m + " นาที" : m / 60 + " ชม."}</option>`).join("")}</select></footer>
-    <details class="tdw"><summary>ตาราง 6 วันข้างหน้า</summary><ol>${weekPreview()}</ol><p class="note">เวลาต่อชุดคิดจากเวลาจริงของเราเอง · ระบบเลือกวิชาตามน้ำหนักคะแนนของช่วงแผน ถ้าวันไหนไม่ได้ทำ วันต่อไปจะชดเชยวิชาที่ขาดให้เอง · หัวข้อที่ถูกไม่ถึง 60% ได้ชุดเสริมเพิ่มวันละ 1 ชุด</p></details>
+    <details class="tdw"><summary>ตาราง 6 วันข้างหน้า</summary><ol>${weekPreview()}</ol><p class="note">เวลาต่อชุดคิดจากเวลาจริงของเราเอง · ระบบเลือกวิชาตามน้ำหนักคะแนนของช่วงแผน ถ้าวันไหนไม่ได้ทำ วันต่อไปจะชดเชยวิชาที่ขาดให้เอง · หัวข้อที่ถูกไม่ถึง 60% ได้ชุดเสริมเพิ่มวันละ 1 ชุด · ข้อที่ตอบถูกตั้งแต่ครั้งแรกจะกลับมาให้เช็กหลังผ่านไปราว 3 สัปดาห์</p></details>
   </section>`;
   const phase = pi >= 0 ? `<section class="card dpanel dphase rise" style="--d:2"><h2 class="dp-h">ช่วงแผน</h2>
       <ol class="dsteps" aria-label="ช่วงที่ ${pi + 1} จาก ${PHASES.length}">${PHASES.map((p, i) => `<li class="${i < pi ? "done" : i === pi ? "now" : ""}" title="${esc(p.n)}"></li>`).join("")}</ol>
